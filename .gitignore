@@ -1,0 +1,26 @@
+# Model weights / binaries
+*.gguf
+*.safetensors
+*.strata
+*.bin
+*.pt
+*.pth
+
+# Raw logs / outputs (keep local only)
+raw/
+outputs/
+logs/
+*.log
+*.jsonl
+
+# Local secrets / environment
+.env
+.env.*
+*.key
+secrets/
+
+# Editor / OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
