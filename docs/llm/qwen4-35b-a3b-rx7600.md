@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B on RX 7600 8GB（当前记录）
 
-> 状态：有效（2026-12-29 晚 T1–T5 长上下文 / 256K / 精度已实测；老 Compact 256K 未验证）  
+> 状态：有效（2026-12-29 晚 T1–T5 长上下文 / 256K / 精度已实测；老 Compact 256K 未验证；深夜补充 MTP 兼容性测试与 T3 速度口径更正）  
 > 最近更新：2026-12-29  
 > 测试平台：Intel i5-12400F / AMD RX 7600 8GB（gfx1102）/ 32GB RAM / Windows 11
 
@@ -11,12 +11,12 @@
 截至 2026-12-29 晚的结论：
 
 - **能跑起来，但 8GB 显存明显吃紧**：短提示词测试峰值 GPU 专用显存约 7.19–7.20GB；Qwen4-35B-A3B 依赖 Strata 的专家缓存/内存卸载机制，而不是把全部权重塞进显存。
-- **三档定位不同**：IQ3_XXS 更轻、热 decode 最高，但 262144 上限启动失败，只能到 128K；IQ4_XS 是唯一实际跑过 236K 的档，速度居中；老 Compact 明显最慢，加载 150.6s，只测到 32K。
+- **三档定位不同**：IQ3_XXS 更轻、但 262144 上限启动失败，只能到 128K；IQ4_XS 是唯一实际跑过 236K 的档；老 Compact 明显最慢，加载 150.6s，只测到 32K。
 - **“256K 档”实际只灌到 236192 tokens**：脚本目标 250000，按 `chars_per_token=1.82` 生成，实际 `usage.prompt_tokens` 为 236192；不能写成“250K 完全灌满”。
 - **IQ3_XXS 256K 初始化失败**：context=262144 的三种配置都在 verify 阶段退出（`iq_embed_rows: unspecified launch failure` / `verify: stream create failed`），context=131072 可正常加载；实际 250K–255K prompt 从未发送。
-- **长上下文热 decode 排序**：IQ3_XXS 约 80–107 tok/s > IQ4_XS 约 58–98 > 老 Compact 约 37–58（各档范围，非同一上限下的统一横比）。
+- **速度口径（2026-12-29 深夜更正）**：T3/T5 长上下文热 decode 排序的数字（IQ3_XXS 约 80–107、IQ4_XS 约 58–98、老 Compact 约 37–58 tok/s）是**固定校验码答案的复述吞吐**：答案已在提示词里、输出只有 25 tokens、suffix draft 大量命中，**不是开放聊天速度**。本机真实开放聊天：IQ3_XXS 128K 约 **8–9 tok/s**；16K 对照 7.8 tok/s；开 MTP 虽可用 `STRATA_PF_GEMM=0` 绕过崩溃，但 8GB 下只有 **5.9–6.4 tok/s**（见 4.4.1），因此预设继续关闭 MTP。日常 40+ tok/s 请用 8B 档或更大显存卡。
 - **精度（18 题 × 3 轮，规则初判）**：老 Compact 48/54（88.89%），IQ3_XXS 与 IQ4_XS 各 51/54（94.44%）；三模型都错同一道数学题 `q04_math_runner`，老 Compact 还错 `q15_logic_widgets`。规则分未经人工逐条复核，不能直接判定量化档位差异。
-- **IQ4_XS 256K 极限档能跑但更慢**：236192 tokens 冷 TTFT 239.3s、热中位 51.7 tok/s；比标准档冷 TTFT 111.7s、热中位 60.3 更差，只建议作边界记录。
+- **IQ4_XS 256K 极限档能跑但更慢**：236192 tokens 冷 TTFT 239.3s、热中位 51.7 tok/s（固定答案复述口径）；比标准档冷 TTFT 111.7s、热中位 60.3 更差，只建议作边界记录。
 - **16K/32K 短提示数据仍不能当长上下文**：2026-12-28 的四组实际 prompt 只有 48 tokens，只是 `--max-context` 不同；真实长输入看 2026-12-29 T3/T5。
 
 ## 2. 环境与模型包
@@ -34,7 +34,7 @@
 |---|---|---|
 | 老 Compact | `SC117/Qwen4-35B-A3B-abliterated-Strata`（Compact） | ~11.49GB `.strata` + ~11.52GB PLE Q4 GGUF；Issue #11849 基线 |
 | IQ4_XS | `SC117/Qwen4-35B-A3B-abliterated_UD-IQ4_XS` | 双分片 GGUF，约 30.0GiB；无 mmproj（vision off，不影响文本） |
-| IQ3_XXS | `SC117/Qwen4-35B-A3B-abliterated_GSQ-RCO-IQ3_XXS` | 主分片 + PLE 表（Q6_K_XL），约 34.8GiB；本机需关闭 MTP |
+| IQ3_XXS | `SC117/Qwen4-35B-A3B-abliterated_GSQ-RCO-IQ3_XXS` | 主分片 + PLE 表（Q6_K_XL），约 34.8GiB；128K 预设关闭 MTP（可绕过崩溃但 8GB 下更慢，见 4.4.1） |
 
 三个模型包均已做 SHA256 校验；模型文件本身不放进本仓库。
 
@@ -98,6 +98,8 @@
 
 ### 4.4 2026-12-29 晚 T3：三模型长上下文阶梯（1 冷 + 3 热）
 
+> **口径警告**：本节及 4.6 的 decode 数值是“固定校验码答案复述”测试，不是日常开放聊天速度。测试 prompt 含校验码 `T3-2026-12-29-QWEN4-LONG-7F3A`，模型只输出约 25 tokens，suffix draft 高命中（例如 IQ3 4K 首轮 16/17 accepted、128K 首轮 15/21 accepted），所以数字被投机复述显著放大。真实开放题聊天见 4.4.1。
+
 实际 prompt tokens 固定为 3899 / 7880 / 15924 / 32079 / 64710 / 130387 / 236192；表中“热中位”为 3 次热 decode 中位数。
 
 **IQ4_XS（context=262144，加载 68.4s）**
@@ -134,9 +136,17 @@
 | 16K | 15924 | 10.645s | 1501.5 | 45.8 | 42.3 / 45.6 / 49.2 | 45.6 |
 | 32K | 32079 | 21.422s | 1500.7 | 43.9 | 36.9 / 40.3 / 44.8 | 40.3 |
 
-- 长上下文热 decode 排序：**IQ3_XXS（约 80–107）> IQ4_XS（约 58–98）> 老 Compact（约 37–58）**；三者上限不同，不能当作统一上限下的严格横比。
+- 长上下文热 decode（固定答案复述口径）排序：**IQ3_XXS（约 80–107）> IQ4_XS（约 58–98）> 老 Compact（约 37–58）**；三者上限不同，不能当作统一上限下的严格横比，也不能当开放聊天速度。
 - IQ4_XS 是唯一实际跑过 236K 的模型；IQ3_XXS 卡在 128K 上限；老 Compact 只到 32K。
-- 观察：三模型在 64K 后随输入变长逐步降速；IQ3_XXS 4K 档冷 TTFT 异常偏高（25.6s，热 3 次正常），可能与首次加载后首次冷请求有关，不能当稳定值。
+- 观察：三模型在 64K 后随输入变长逐步降速；IQ3_XXS 4K 档冷 TTFT 异常偏高（25.6s，热 3 次正常），可能与首次加载后首次冷请求有关，不能当稳定值。**以上 decode 数字均为固定答案复述口径，不是开放聊天速度。**
+
+### 4.4.1 2026-12-29 深夜补充：MTP 兼容性与真实开放聊天速度
+
+- 目的：确认关闭 MTP 是否是 RX 7600 8GB 上唯一选择；测试用 IQ3_XXS、16K 上限、同一开放中文题（写约 300 字雨后广州街道），`reasoning_effort=none`、`max_tokens=192`，MTP `--spec 3 --spec-min-p 0.5`，其余与当前预设一致（`--vram-reserve-mib 512`、`STRATA_RAM_KEEP_GIB=4`、`STRATA_ARENA_PIN_GIB=12`）。
+- 崩溃复现与绕过：直接开 MTP 会加载 522 MiB MTP 层 + 170.3 MiB draft head，然后在 prompt 的 hipBLASLt 报 `Hip error: unspecified launch failure (719) ... hipblaslt.cpp:468`；设置 `STRATA_PF_GEMM=0`（或 `STRATA_GFX11_WMMA_DEFAULTS=0`）后不再崩溃，MTP 可完整聊天，说明不是 MTP 层本身不能用。
+- 但速度不升反降：`PF_GEMM=0` + MTP 5.9 tok/s（32.6s / 192 tokens，draft accepted 60/161）；`--mtp-hnorm stream` 6.2 tok/s（58/146）；关闭 MTP 的 16K 对照 7.8 tok/s（同一题 expert cache 命中 84.7%）。原 128K 非 MTP 预设的真实聊天日志为 8.0–8.6 tok/s。
+- 原因：MTP 占约 0.69 GiB 显存，expert cache 由 3150 槽缩到 2509 槽，缓存命中率进一步下降；草稿接受率仅约 37–38%，每轮验证成本大于收益。**结论：128K 预设继续关闭 MTP；8GB 卡上 IQ3_XXS 真实开放聊天约 8–9 tok/s，40+ 不现实。**
+- 原始脚本/配置/结果在本地 `D:\AI\记录\35B测速\Qwen4无审查测速\2026-12-29_MTP兼容测试\`，未提交到仓库。
 
 ### 4.5 2026-12-29 晚 T4：三模型精度/质量横评（18 题 × 3 轮，规则初判）
 
@@ -166,13 +176,13 @@
 | 热 3 | 0.161s | decode **58.4 tok/s** | 25 | cached 236187 |
 
 - 首请求精确返回校验码 `T3-2026-12-29-QWEN4-LONG-7F3A`，长文开头 recall 通过。
-- 对比标准档 IQ4_XS 在 236K 档：冷 TTFT 111.7 → 239.3s，冷 decode 61.4 → 31.5，热中位 60.3 → 51.7。**能跑但更慢、更吃内存，不建议日常默认。**
+- 对比标准档 IQ4_XS 在 236K 档：冷 TTFT 111.7 → 239.3s，冷 decode 61.4 → 31.5，热中位 60.3 → 51.7（均为固定答案复述口径）。**能跑但更慢、更吃内存，不建议日常默认。**
 - 老 Compact 256K：**未验证**（T3 只加载到 32768，未达到继续试 256K 的前提）。
 
 ## 5. 失败与异常记录
 
 1. **DFlash2 不可用**：启动提示 `DFlash2 isn't on this AMD card yet`；即使模型支持也被后端拒绝，缺这项 N 卡投机加速。
-2. **IQ3_XXS 开 MTP 崩溃**：在 `strata serve: the prompt path borrows 1177 CUDA0 cache slots` 后报 `Hip error: unspecified launch failure (719) ... hipblaslt.cpp:468`，exit 1；通过 `drop_keys` 移除 `qwen4_mtp`/`qwen4_mtp_mode` 后正常。
+2. **IQ3_XXS 开 MTP 崩溃（已定位绕过，但 8GB 下仍不划算）**：在 `strata serve: the prompt path borrows 1177 CUDA0 cache slots` 后报 `Hip error: unspecified launch failure (719) ... hipblaslt.cpp:468`，exit 1；设置 `STRATA_PF_GEMM=0`（或 `STRATA_GFX11_WMMA_DEFAULTS=0`）可绕过崩溃并运行，但 MTP 占用约 0.69 GiB 显存导致 expert cache 缩水，真实开放题只有 5.9–6.4 tok/s，比关闭 MTP 的 7.8–8.6 tok/s 更慢。128K 预设继续通过 `drop_keys` 移除 `qwen4_mtp`/`qwen4_mtp_mode`。
 3. **pinned memory 耗尽**：首次在 `strata serve: verify` 阶段退出，报 `mapped staging allocation failed [pinned-memory-exhausted]`；设置 `STRATA_ARENA_PIN_GIB=12` 后 4 次运行全部正常。
 4. **干净环境检查拦下一次 32K 尝试**：检测到桌面聊天程序占用，脚本中止（未加载模型），该目录保留为无效记录，不算有效数据。
 5. **bat 中文编码坑**：最初把 bat 写成 UTF-8 + LF，cmd 在中文路径下拆坏命令（`'IQ4_XS' 不是内部或外部命令` 等）；改成纯 ASCII + CRLF 后修复。
@@ -182,13 +192,14 @@
 
 ## 6. 限制与下一步
 
-- 长上下文的“256K 档”实际是 **236192 tokens**（脚本目标 250000）；所有 T3/T5 长输入均为单次长文档重复查询，未做多轮长对话、跨会话或真实业务文本。
+- 长上下文的“256K 档”实际是 **236192 tokens**（脚本目标 250000）；所有 T3/T5 长输入均为单次长文档重复查询，未做多轮长对话、跨会话或真实业务文本；其 decode 数值是固定答案复述口径，不能当日常聊天速度。
+- **真实开放聊天速度（2026-12-29 深夜）**：IQ3_XXS 在 128K 非 MTP 预设下约 8–9 tok/s；16K 对照 7.8 tok/s；MTP 兼容模式下 5.9–6.4 tok/s。8GB 显存卡上 35B 不适合期待 40+ tok/s；日常流畅档优先 Qwen3-8B（见 Qwen3-8B 文档，约 48–52 tok/s）。
 - **IQ3_XXS 不能以 262144 初始化**；如果日常需要 200K+ 输入，当前只用 IQ4_XS（标准档优先于 T5 极限档）。IQ3_XXS 的实际上限是 128K。
 - **老 Compact 256K 未验证**；T1 显示新环境下它仍最慢（冷 decode 6.5、热中位 19.1、加载 150.6s），精度规则分也最低（48/54），暂不建议作为主力。
 - **IQ3_XXS 精度尚未被证明等同 IQ4_XS**：T4 规则初判同为 51/54，但题目量小、未人工复核，且两者配方不同；下一步应人工复核 `q04_math_runner` 和 `q15_logic_widgets` 原始答案。
-- **T5 极限档只适合边界实验**：热中位 51.7 tok/s、冷 TTFT 239.3s、共享显存 15645MB；未测长时间连续会话后的 RAM/页面文件稳定性。
+- **T5 极限档只适合边界实验**：热中位 51.7 tok/s（固定答案复述口径）、冷 TTFT 239.3s、共享显存 15645MB；未测长时间连续会话后的 RAM/页面文件稳定性。
 - 短提示词 2026-12-28 数据（48 prompt tokens）仍只代表 warm-chat；与长上下文测试不可混算。
-- 对外技术报告/Issue 参考：<https://github.com/Niko1221/Strata/issues/11849>（原始老 Compact 基线）。本次 T1–T5 结果若要发 Issue 评论，先给用户看草稿并确认。
+- 对外技术报告/Issue 参考：<https://github.com/Niko1221/Strata/issues/11849>（原始老 Compact 基线）；2026-12-29 晚的 T1–T5 评论已发布，深夜已在原评论补 T3 复述口径更正并追加 MTP 兼容性结果（见 4.4.1）。
 
 ## 7. 待验证优化线索（均未执行）
 
