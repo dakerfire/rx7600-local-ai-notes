@@ -7,7 +7,7 @@
 
 ## 1. 目标
 
-在统一干净环境下，对 IQ4_XS 与 IQ3_XXS 分别跑 16K / 32K 上限，确认能否加载、内存/显存峰值、冷/热 decode 与 expert cache 命中变化，并和 Issue #11849 的老 Compact 基线分开比较。
+在统一干净环境下，对 IQ4_XS 与 IQ3_XXS 分别跑 16K / 32K 上限，确认能否加载、内存/显存峰值、冷/热 decode 与 expert cache 命中变化，并和 Issue #11849 的 Qwen4-Strata 基线分开比较。
 
 ## 2. 方法与条件
 
